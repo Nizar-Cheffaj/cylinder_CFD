@@ -1,0 +1,13 @@
+# file di STAR-CCM+
+*.sim
+*.sim~
+*.simh
+
+# dati grezzi esportati e fotogrammi dei video
+**/monitors/
+**/frames/
+*.mp4
+
+# file temporanei di Python
+__pycache__/
+.ipynb_checkpoints/
