@@ -3,13 +3,24 @@ import numpy as np
 import glob
 import os
 from scipy.signal import find_peaks
+from scipy.signal.windows import hann
 import matplotlib.pyplot as plt
 
-# %% Impostazioni
-# percorso della cartella dei CSV, prefisso dei file, dt
-monitors=r"C:\Users\nizar\Desktop\Cylinder CFD\Re0100_2D\M2_dt0p020\monitors"
-prefisso="Re0100_M2_dt0p020_"
-mappa = {
+#===============settings==============
+monitors=r"C:\Users\nizar\Desktop\Cylinder_CFD\Re0100_2D\M2_dt0p020\monitors"
+prefix="Re0100_M2_dt0p020_"
+t_stat=150
+n_inner=10
+tol=1e-5
+t_fit = (12, 40)   #choosen looking at plot - exp 
+dt=0.02
+n_harmonics = 3          # harmonics read from the spectra
+harm_search_bins = 2     # search half-width around n*f_vs [bins]
+f_plot_max = 6           # x-axis limit of the spectra [f/f_vs]
+plot_range = 1e-6        # y-axis range below the peak
+D=1
+U=1
+map = {
     "Physical Time": "t",
     "Iteration": "iter",
     "X": "x",
@@ -26,154 +37,171 @@ mappa = {
     "Wall Shear Stress: Magnitude": "tau_mag",
     "Solver Elapsed Time per Time Step": "t_step_wall",
 }
-t_stat=150
-n_inner=10
-tol=1e-5
-t_fit = (12, 40)
-D=1
-U=1
-# %% Lettura di tutti i CSV
-# glob -> lista dei file -> ciclo -> dizionario {nome breve: DataFrame}
+
+
+#read all csv files in monitors folder
 files=sorted(glob.glob(os.path.join(monitors, "*.csv")))
 
 dati={}
-
 for f in files:
-    nome_breve=os.path.basename(f).replace(prefisso , "").replace(".csv", "")
-    dati[nome_breve]=pd.read_csv(f)
+    short_name=os.path.basename(f).replace(prefix , "").replace(".csv", "")
+    dati[short_name]=pd.read_csv(f)
 
   
 
 
-# %% Rinomina delle colonne
-# intestazioni di STAR -> nomi brevi
+#===========read and rename==============
 ind=[]
-mon=[]
+frames=[]
 for nome , df in dati.items():
     df.columns=df.columns.str.split(" (", regex=False).str[0].str.replace(" Monitor", "")
-    dati[nome]=df.rename(columns=mappa)
+    dati[nome]=df.rename(columns=map)
 
 for nome, df in dati.items():
     if "t" in df.columns:
-        ind=np.rint(df["t"]/0.02).astype(int)
-        mon.append(df.set_index(ind).drop(columns="t"))
-mon=pd.concat(mon, axis=1)
-mon["t"]=mon.index*0.02
-print(mon)
+        ind=np.rint(df["t"]/dt).astype(int)
+        frames.append(df.set_index(ind).drop(columns="t"))
+mon=pd.concat(frames, axis=1)
+mon["t"]=mon.index*dt
+mon.index.name= "step"                          #name of index
+print(len(mon))
+print(mon["t"].iloc[-1])
+print(mon.isna().sum())
+print(len(dati["cl_iter"]))
 
-# %% verifica del run
-
+#================run checks===================
 reg = mon.loc[mon["t"] >= t_stat].copy()
 
 #test cd fx  cd=2fx
-diff=((mon["cd"]/(2*mon["fx"]))-1).abs().max()
+cd_fx_err=((mon["cd"]/(2*mon["fx"]))-1).abs().max()
 max_mass_imbalance=mon["mass_imbalance"].abs().max()
-max_reg_mass_imbalance=reg["mass_imbalance"].abs().max()
+mass_imb_reg=reg["mass_imbalance"].abs().max()
 p_inf=reg["p_inlet"].mean()
-print(f"maximum relative difference cd & fx: {diff : .4e}")
+#######################
+####################### altri controlli da aggiungere
+print(f"maximum relative difference cd & fx: {cd_fx_err: .4e}")
 print(f"maximum mass imbalance (full run): {max_mass_imbalance: .3e}")
-print(f"maximum mass imbalance (periodic regime): {max_reg_mass_imbalance: .3e}")
+print(f"maximum mass imbalance (periodic regime): {mass_imb_reg: .3e}")
 print(f"inlet pressure: {p_inf: .4f}")
 
-# Convergenza interna (cl_iter)
+#iteration convergence (cl_iter)
 cl_iter = dati["cl_iter"]["cl_iter"].to_numpy().reshape(-1, n_inner)  # righe = passi, colonne = iterazioni
 regime = mon["t"].to_numpy() >= t_stat                                 # True per i passi a regime
 
 # controllo di allineamento: l'ultima iterazione di ogni passo deve coincidere con cl di fine passo
 print(f"allineamento cl_iter / cl: {np.abs(cl_iter[:, -1] - mon['cl'].to_numpy()).max():.1e}")
 
-d_iter = np.diff(cl_iter, axis=1)                  # variazioni tra iterazioni successive (con segno)
-n_iter = (np.abs(d_iter) > tol).sum(axis=1) + 1    # iterazioni necessarie per scendere sotto tol
+d_iter = np.diff(cl_iter, axis=1)                  # variazioni tra iterazioni successive (con segno)  lavora su matrice
+n_iter = (np.abs(d_iter) > tol).sum(axis=1) + 1    # conta le n iterazione sopra la tolleranza
 
-print(f"passo 10 001, variazioni tra iterazioni: {d_iter[10000]}")
+
 print(f"iterazioni necessarie a regime: mediana {np.median(n_iter[regime]):.0f}, max {n_iter[regime].max()}")
 print(f"|Cl10 - Cl9| massimo a regime: {np.abs(d_iter[regime, -1]).max():.2e}")
 
 
 ###analisi segnale
-
-after_start = mon["t"] > 0.5            # maschera: escludo i picchi enormi dell'avvio
+###nascita scedding
+# maschera: escludo i picchi enormi dell'avvio esclusi primi 0.5 secondi
+after_start = mon["t"] > 0.5            
 t = mon.loc[after_start, "t"].to_numpy()
 cl = mon.loc[after_start, "cl"].to_numpy()
 i_max, _ = find_peaks(cl, prominence=1e-3)    #peak index --- position
 t_max = t[i_max]
 cl_max = cl[i_max]
-print("==========")
-print(len(t_max))
-print(t_max[:5])
-print(cl_max[:5])
-print(t_max[-3:])
-print(cl_max[-3:])
+
 
 i_min, _ = find_peaks(-cl, prominence=1e-3)
 t_min = t[i_min]
 cl_min = cl[i_min]
-print("==========")
-print(len(t_max))
-print(t_min[:5])
-print(cl_min[:5])
-print(t_min[-3:])
-print(cl_min[-3:])
+
 
 A = (cl_max - cl_min) / 2           # semi-ampiezza picco-picco: toglie l'effetto della media
 t_A = (t_max + t_min) / 2           # istante a cui assegno l'ampiezza: a metà tra i due picchi
 
-plt.semilogy(t_A, A, "o-")
-plt.xlabel("t"); plt.ylabel("A")
-plt.grid(True, which="both")
-plt.show()
 
-fit = (t_A > t_fit[0]) & (t_A < t_fit[1])        # maschera: solo il tratto rettilineo
+
+#instabilita cresce con A proporzionale a e^(sigma * t)
+fit = (t_A > t_fit[0]) & (t_A < t_fit[1])        # maschera: solo il tratto rettilineo - ricavato dal plot - t_fit definito in settings
 sigma, lnA0 = np.polyfit(t_A[fit], np.log(A[fit]), 1)
 
 t_raddoppio=np.log(2) / sigma
-print("===========")
-print(fit.sum())
-print(sigma)
-print(t_raddoppio)
 
+print("===========")
+
+
+#saturazione
 A_fin = A[-10:].mean()    #ampiezza finale = media ultimi 10 
 k_sat = np.argmax(A >= 0.99 * A_fin)
 t_sat = t_A[k_sat]
 print("============")
-print(t_sat)
+print(f"growth rate sigma={sigma}")
+print(f"tempo di raddoppio: {t_raddoppio}")
+print(f"saturation t={t_sat}")
 
+
+
+
+
+
+#cicli
 cd = mon.loc[after_start, "cd"].to_numpy()        # stessa maschera di t e cl: stesse posizioni
-cd_ciclo = [cd[i_max[k]:i_max[k+1]].mean() for k in range(len(i_max) - 1)]  
+cd_ciclo = [cd[i_max[k]:i_max[k+1]].mean() for k in range(len(i_max) - 1)]  #cd medio su ogni ciclo - da massimo a massimo.
 print(cd_ciclo)
 
-T_k = np.diff(t_max)                     # 53 periodi
-St_k = D / (U * T_k)                     # con D = U = 1 è semplicemente 1/T_k
+T_k = np.diff(t_max)                     # tempo tra due picchi
+St_k = D / (U * T_k)                     # con D = U = 1 è semplicemente 1/T_k  -- St per ogni ciclo. 
 t_k = (t_max[:-1] + t_max[1:]) / 2       # istante di ogni ciclo (a metà)
 print("============")
+print(f"numero di periodo: {len(T_k)}")
 print(St_k[:3])
 print(St_k[-3:])
 
+########PLOT###########
+#inviluppo - linee che limitano cl
+t_fit_lin=np.linspace(t_fit[0],t_fit[1],100)
+plt.figure()
+plt.semilogy(t_A, A, "o-")
+plt.plot(t_fit_lin, lnA0 + sigma * t_fit_lin)
+plt.xlabel("t"); plt.ylabel("A")
+plt.grid(True, which="both")
 
+
+plt.figure()
+plt.plot(t, cl)
+plt.plot(t_A,A,"ro")
+
+plt.figure()
+plt.plot(t,cd)
+plt.plot(t_k,cd_ciclo)
+
+plt.figure()
+plt.plot(t_k,St_k)
+
+
+###################################
 #statistiche a regime  t>t_sta
 k_reg = np.where(t_max >= t_stat)[0]     # posizioni dei massimi a regime
-k0, k1 = k_reg[0], k_reg[-1]             # primo e ultimo
+k0, k1 = k_reg[0], k_reg[-1]             # k0 e k1 indice primo e ultimo picco dopo cond regime (t>tstat)
 N = k1 - k0                              #numero di periodi tra primo picco e ultimo picco
 
 
 T = (t_max[k1] - t_max[k0]) / N
-St = D / (U * T)
+St_peaks = D / (U * T)
 
 print("===========")
-print(N)
-print(T)
-print(St)
+print(f"numero periodi interi regime: {N}")
+print(f"media periodo regime: {T}")
+print(f"strouhal medio regime: {St_peaks}")
+
 
 # Statistiche a regime (29 periodi interi)
-w = slice(i_max[k0], i_max[k1])
-
-
-cd_mean = cd[w].mean()
-cd_amp  = (cd[w].max() - cd[w].min()) / 2
-cl_amp  = (cl[w].max() - cl[w].min()) / 2
-cl_rms  = np.sqrt(np.mean(cl[w]**2))
-cl_mean = cl[w].mean()
-print(f"finestra: {N} periodi, t = {t_max[k0]:.2f} - {t_max[k1]:.2f}")
+win = slice(i_max[k0], i_max[k1])       #questo va bene perche imax dei massimi di tutto cl
+cd_mean = cd[win].mean()
+cd_amp  = (cd[win].max() - cd[win].min()) / 2
+cl_amp  = (cl[win].max() - cl[win].min()) / 2
+cl_rms  = np.sqrt(np.mean(cl[win]**2))
+cl_mean = cl[win].mean()
+print(f"finestra: {N} periodi, periodo = {T:.2f}, t = {t_max[k0]:.2f} - {t_max[k1]:.2f}")
 print(f"Cd medio        {cd_mean:.4f}")
 print(f"oscillazione Cd {cd_amp:.4f}")
 print(f"ampiezza Cl     {cl_amp:.4f}")
@@ -192,3 +220,135 @@ for k in range(k0, k1 - 4, 5):                  # inizio di ogni finestra: k0, k
 cd_fin, rms_fin = np.array(cd_fin), np.array(rms_fin)
 print(f"dispersione tra finestre: Cd {(cd_fin.max() - cd_fin.min()) / cd_fin.mean():.2e}, "
       f"Cl rms {(rms_fin.max() - rms_fin.min()) / rms_fin.mean():.2e}")
+
+#############spettri FFT
+
+signals = {
+    "cl": reg["cl"].to_numpy(),
+    "cd": reg["cd"].to_numpy(),
+    "u_probe": reg["u_probe"].to_numpy(),
+    "v_probe": reg["v_probe"].to_numpy(),
+}
+
+M = len(reg)                    # number of samples
+L = M * dt                      # signal length [t U/D]
+df = 1 / L                      # frequency resolution [f D/U]
+window = hann(M, sym=False)     # periodic Hann window (spectral analysis)
+freq = np.fft.rfftfreq(M, dt)   # one-sided frequencies [f D/U]   costruisce asse delle frequenze
+
+# One-sided amplitude spectra: a sine of amplitude A gives a peak of about A
+spectra = {}
+for name, x in signals.items():
+    x_w = (x - x.mean()) * window              # mean removed, then windowed
+    spectra[name] = 2 * np.abs(np.fft.rfft(x_w)) / window.sum()   #qua facciamo propio l'fft dei vari segnali
+
+print(f"FFT window: t = {reg['t'].iloc[0]:.2f} - {reg['t'].iloc[-1]:.2f}, "
+      f"{M} samples, df = {df:.5f} ({df * D / U / St_peaks:.1%} of St)")
+
+# Shedding frequency: dominant peak of Cl (bin 0 excluded),
+# refined with a parabola through the log amplitude of the 3 bins around it
+k = np.argmax(spectra["cl"][1:]) + 1
+a, b, c = np.log(spectra["cl"][k - 1:k + 2])
+delta = 0.5 * (a - c) / (a - 2 * b + c)        # peak offset from bin k, in bins (-0.5 ... 0.5)
+
+f_vs = (k + delta) * df
+St_bin = freq[k] * D / U
+St_fft = f_vs * D / U
+
+print(f"St FFT, nearest bin:  {St_bin:.5f}  ({St_bin / St_peaks - 1:+.3%} vs peaks)")
+print(f"St FFT, interpolated: {St_fft:.5f}  ({St_fft / St_peaks - 1:+.3%} vs peaks, "
+      f"{(St_fft - St_peaks) * U / D / df:+.3f} bins)")
+print(f"St peaks:             {St_peaks:.5f}")
+
+
+#alla ricerca delle armoniche
+# Harmonics: local maximum within +-harm_search_bins around n*f_vs
+print("Harmonic amplitudes:")
+for name, A in spectra.items():
+    line = f"  {name:8s}"
+    for n in range(1, n_harmonics + 1):
+        j = int(round(n * f_vs / df))
+        j_lo = max(1, j - harm_search_bins)
+        j_hi = min(len(A), j + harm_search_bins + 1)
+        amp = A[j_lo:j_hi].max()
+        line += f"  {n}f: {amp:.3e}"
+    print(line)
+
+
+
+fig, axes = plt.subplots(2, 2, figsize=(12, 8), sharex=True)
+for ax, (name, A) in zip(axes.flat, spectra.items()):
+    ax.semilogy(freq / f_vs, A)
+    for n in range(1, n_harmonics + 1):
+        ax.axvline(n, color="gray", linestyle="--", linewidth=0.8)
+    ax.set_xlim(0, f_plot_max)
+    ax.set_ylim(A.max() * plot_range, A.max() * 2)   # hide the leakage tail far below the peak
+    ax.set_title(name)
+    ax.set_ylabel("amplitude")
+    ax.grid(True, which="both", alpha=0.3)
+for ax in axes[1]:
+    ax.set_xlabel("f / f_vs")
+fig.tight_layout()
+
+
+####WALLLLL
+
+x_p = dati["wall_pressure"]["x"].to_numpy()
+y_p = dati["wall_pressure"]["y"].to_numpy()
+theta_p = np.degrees(np.arctan2(y_p, -x_p)) % 360
+dati["wall_pressure"]["theta"] = theta_p
+dati["wall_pressure"] = dati["wall_pressure"].sort_values("theta")  #ho riordinato la tabella con theta crescente
+
+
+x_t = dati["wall_tau"]["x"].to_numpy()
+y_t = dati["wall_tau"]["y"].to_numpy()
+theta_t = np.degrees(np.arctan2(y_t, -x_t)) % 360
+dati["wall_tau"]["theta"] = theta_t
+dati["wall_tau"] = dati["wall_tau"].sort_values("theta")
+
+dati["wall_pressure"]["cp"] = 2 * (
+    dati["wall_pressure"]["p_mean"] - p_inf
+)
+
+theta = dati["wall_pressure"]["theta"].to_numpy()
+cp = dati["wall_pressure"]["cp"].to_numpy()
+
+
+
+cp_stagnation = np.interp(0, theta, cp)
+cp_base = np.interp(180, theta, cp)
+print(f"Cp stagnation {cp_stagnation:.4f}, Cp base {cp_base:.4f}")
+
+# Lato superiore: 0° - 180°
+upper = theta <= 180
+
+i_upper = np.argmin(cp[upper])
+theta_upper = theta[upper][i_upper]
+cp_upper = cp[upper][i_upper]
+
+# Lato inferiore: 180° - 360°
+lower = theta > 180
+
+i_lower = np.argmin(cp[lower])
+theta_lower = theta[lower][i_lower]
+cp_lower = cp[lower][i_lower]
+
+# Angolo equivalente sul lato inferiore
+theta_lower_plot = 360 - theta_lower
+
+print(f"\nCp minimo upper: {cp_upper:.4f} a {theta_upper:.2f}°")
+print(f"Cp minimo lower: {cp_lower:.4f} a {theta_lower_plot:.2f}°")
+
+plt.figure(figsize=(8, 5))
+
+plt.plot(theta[upper], cp[upper], label="upper")
+plt.plot(360 - theta[lower], cp[lower], label="lower")
+
+plt.xlabel(r"$\theta$ [deg]")
+plt.ylabel(r"$C_p$")
+plt.xlim(0, 180)
+plt.grid(True)
+plt.legend()
+plt.tight_layout()
+
+plt.show()
