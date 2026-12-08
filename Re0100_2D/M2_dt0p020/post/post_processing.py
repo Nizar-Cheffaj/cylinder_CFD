@@ -341,8 +341,8 @@ print(f"Cp minimo lower: {cp_lower:.4f} a {theta_lower_plot:.2f}°")
 
 plt.figure(figsize=(8, 5))
 
-plt.plot(theta[upper], cp[upper], label="upper")
-plt.plot(360 - theta[lower], cp[lower], label="lower")
+plt.plot(theta[upper], cp[upper], "ro",label="upper")
+plt.plot(360 - theta[lower], cp[lower], "b-" ,label="lower")
 
 plt.xlabel(r"$\theta$ [deg]")
 plt.ylabel(r"$C_p$")
@@ -350,5 +350,150 @@ plt.xlim(0, 180)
 plt.grid(True)
 plt.legend()
 plt.tight_layout()
+
+
+
+##cf(teta)
+theta = dati["wall_tau"]["theta"].to_numpy()
+tau_x = dati["wall_tau"]["tau_x_mean"].to_numpy()
+tau_y = dati["wall_tau"]["tau_y_mean"].to_numpy()
+
+# 2. Componente tangenziale
+theta_rad = np.radians(theta)
+
+tau_t = tau_x * np.sin(theta_rad) + tau_y * np.cos(theta_rad)
+
+# 3. Distinzione lato superiore e inferiore
+upper = theta <= 180
+lower = theta > 180
+
+# Sul lato inferiore invertiamo il segno
+tau_s = np.where(upper, tau_t, -tau_t)
+
+# 4. Controllo del segno a circa 30°
+theta_plot = np.where(upper, theta, 360 - theta)
+
+i_up = np.argmin(np.abs(theta_plot[upper] - 30))
+i_low = np.argmin(np.abs(theta_plot[lower] - 30))
+
+print("Controllo tau_s a circa 30°:")
+print(f"Upper: {tau_s[upper][i_up]:.5f}")
+print(f"Lower: {tau_s[lower][i_low]:.5f}")
+
+
+
+# 5. Calcolo Cf
+cf = 2 * tau_s        #tau_s gia normalizzata
+
+# Separazione dei due lati
+theta_up = theta[upper]
+cf_up = cf[upper]
+
+# Lato inferiore: angolo equivalente e array invertiti
+theta_low = (360 - theta[lower])[::-1]
+cf_low = cf[lower][::-1]
+
+
+# 6. Calcolo angolo di separazione
+
+# Upper
+i_sep_up = np.where(np.diff(np.sign(cf_up)) < 0)[0][0]
+
+theta_sep_up = theta_up[i_sep_up] - (
+    cf_up[i_sep_up] *
+    (theta_up[i_sep_up + 1] - theta_up[i_sep_up]) /
+    (cf_up[i_sep_up + 1] - cf_up[i_sep_up])
+)
+
+# Lower
+i_sep_low = np.where(np.diff(np.sign(cf_low)) < 0)[0][0]
+
+theta_sep_low = theta_low[i_sep_low] - (
+    cf_low[i_sep_low] *
+    (theta_low[i_sep_low + 1] - theta_low[i_sep_low]) /
+    (cf_low[i_sep_low + 1] - cf_low[i_sep_low])
+)
+
+print(f"\nSeparazione upper: {theta_sep_up:.2f}°")
+print(f"Separazione lower: {theta_sep_low:.2f}°")
+
+
+# 7. Grafico
+
+plt.figure(figsize=(8, 5))
+
+plt.plot(theta_up, cf_up, "ro", label="Upper")
+plt.plot(theta_low, cf_low, "b-", label="Lower")
+
+plt.axhline(0, color="black", linewidth=0.8)
+plt.axvline(theta_sep_up, color="red", linestyle="--",
+            label=f"Sep. upper = {theta_sep_up:.1f}°")
+plt.axvline(theta_sep_low, color="blue", linestyle="-.",
+            label=f"Sep. lower = {theta_sep_low:.1f}°")
+
+plt.xlabel(r"$\theta$ [deg]")
+plt.ylabel(r"$C_f$")
+plt.xlim(0, 180)
+plt.grid(True)
+plt.legend()
+plt.tight_layout()
+
+
+
+
+# 1. Cd di pressione
+
+theta_p = np.radians(dati["wall_pressure"]["theta"].to_numpy())
+cp = dati["wall_pressure"]["cp"].to_numpy()
+
+# Chiudo il cerchio aggiungendo il primo punto a 360°
+theta_p = np.append(theta_p, theta_p[0] + 2*np.pi)
+cp = np.append(cp, cp[0])
+
+# Integrale
+cd_p = 0.5 * np.trapezoid(cp * np.cos(theta_p), theta_p)
+
+
+# 2. Cd di attrito
+
+theta_t = np.radians(dati["wall_tau"]["theta"].to_numpy())
+tau_x = dati["wall_tau"]["tau_x_mean"].to_numpy()
+
+
+# Chiudo il cerchio
+theta_t = np.append(theta_t, theta_t[0] + 2*np.pi)
+tau_x = np.append(tau_x, tau_x[0])
+
+# Integrale
+cd_f = np.trapezoid(tau_x, theta_t)
+
+
+# 3. Cd totale e quota di attrito
+
+cd_tot = cd_p + cd_f
+
+quota_attrito = cd_f / cd_tot * 100
+
+
+# 4. Confronto con il Cd della sezione 4
+
+cd_ref = cd_mean
+
+scarto = (cd_tot - cd_ref) / cd_ref * 100
+
+
+# 5. Stampa risultati
+
+print("RISULTATI DRAG")
+print(f"Cd pressione:       {cd_p:.4f}")
+print(f"Cd attrito:         {cd_f:.4f}")
+print(f"Cd totale:          {cd_tot:.4f}")
+print(f"Quota attrito:      {quota_attrito:.2f}%")
+
+print(f"\nCd riferimento:     {cd_ref:.4f}")
+print(f"Scarto:             {scarto:+.2f}%")
+
+
+
 
 plt.show()
