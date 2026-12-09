@@ -494,6 +494,204 @@ print(f"\nCd riferimento:     {cd_ref:.4f}")
 print(f"Scarto:             {scarto:+.2f}%")
 
 
+#================WAKE================
 
+wake = dati["wake_y0"].sort_values("x")
+
+x = wake["x"].to_numpy()
+u = wake["u_mean"].to_numpy()
+y = wake["y"].to_numpy()
+
+print("Controllo wake:")
+print(f"x min: {x.min():.3f}")
+print(f"x max: {x.max():.3f}")
+print(f"max |y|: {np.abs(y).max():.3f}")
+print(f"numero punti: {len(wake)}")
+
+# Punto in cui u passa da negativa a positiva
+i_zero = np.where(np.diff(np.sign(u)) > 0)[0][0]
+
+x0 = x[i_zero] - u[i_zero] * (
+    (x[i_zero+1] - x[i_zero]) /
+    (u[i_zero+1] - u[i_zero])
+)
+
+Lr = x0 - 0.5
+
+print(f"x zero: {x0:.4f}")
+print(f"Lr: {Lr:.4f} D")
+# Velocità minima
+u_min = u.min()
+
+# Posizione della velocità minima
+i_min = np.argmin(u)
+x_min = x[i_min]
+
+print(f"Umin: {u_min:.4f}")
+print(f"x Umin: {x_min:.4f}")
+
+
+# Velocità nelle diverse stazioni
+x_stazioni = [3, 5, 7, 10, 20]
+
+u_stazioni = np.interp(x_stazioni, x, u)
+
+print("\nRecupero velocità:")
+for i in range(len(x_stazioni)):
+    print(f"x = {x_stazioni[i]}: u = {u_stazioni[i]:.4f}")
+
+# Grafico velocità asse scia
+plt.figure(figsize=(9, 5))
+
+plt.plot(x, u, label="u mean")
+
+plt.axhline(0, color="black", linewidth=0.8)
+
+plt.axvline(x0, color="red", linestyle="--",
+            label=f"x0 = {x0:.3f}")
+
+plt.xlabel("x/D")
+plt.ylabel("u/U")
+plt.grid(True)
+plt.legend()
+plt.tight_layout()
+
+wake["cp"] = 2 * (wake["p_mean"] - p_inf)
+
+cp_wake = wake["cp"].to_numpy()
+
+print(f"\nCp alla base: {cp_wake[0]:.4f}")
+print(f"Cp a x = 20: {cp_wake[-1]:.4f}")
+
+# Grafico Cp asse scia
+plt.figure(figsize=(9, 5))
+
+plt.plot(x, cp_wake, label="Cp wake")
+
+# Linea verticale nel punto di fine ricircolo
+plt.axvline(x0, color="red", linestyle="--",
+            label=f"x0 = {x0:.3f}")
+
+plt.xlabel("x/D")
+plt.ylabel("$C_p$")
+plt.grid(True)
+plt.legend()
+plt.tight_layout()
+
+
+#================PROFILES WAKE================
+
+prof = dati["profile"]
+
+x_stazioni = [1.06, 1.54, 2.02]
+
+# Prima stazione
+prof1 = prof[np.isclose(prof["x"], x_stazioni[0], atol=1e-3)]
+prof1 = prof1.sort_values("y")
+
+# Seconda stazione
+prof2 = prof[np.isclose(prof["x"], x_stazioni[1], atol=1e-3)]
+prof2 = prof2.sort_values("y")
+
+# Terza stazione
+prof3 = prof[np.isclose(prof["x"], x_stazioni[2], atol=1e-3)]
+prof3 = prof3.sort_values("y")
+
+print("Numero punti:")
+print(len(prof1))
+print(len(prof2))
+print(len(prof3))
+
+
+
+# Array della scia sull'asse
+x_wake = wake["x"].to_numpy()
+u_wake = wake["u_mean"].to_numpy()
+
+# Stazione 1
+u_prof1 = np.interp(0, prof1["y"], prof1["u_mean"])
+u_wake1 = np.interp(1.06, x_wake, u_wake)
+
+# Stazione 2
+u_prof2 = np.interp(0, prof2["y"], prof2["u_mean"])
+u_wake2 = np.interp(1.54, x_wake, u_wake)
+
+# Stazione 3
+u_prof3 = np.interp(0, prof3["y"], prof3["u_mean"])
+u_wake3 = np.interp(2.02, x_wake, u_wake)
+
+print("\nControllo velocità al centro:")
+print(f"x = 1.06: profile = {u_prof1:.5f}, wake = {u_wake1:.5f}")
+print(f"x = 1.54: profile = {u_prof2:.5f}, wake = {u_wake2:.5f}")
+print(f"x = 2.02: profile = {u_prof3:.5f}, wake = {u_wake3:.5f}")
+
+#================SIMMETRIA================
+
+# Stazione 1
+y1 = prof1["y"].to_numpy()
+u1 = prof1["u_mean"].to_numpy()
+v1 = prof1["v_mean"].to_numpy()
+
+err_u1 = np.abs(u1 - np.interp(-y1, y1, u1)).max()
+err_v1 = np.abs(v1 + np.interp(-y1, y1, v1)).max()
+
+# Stazione 2
+y2 = prof2["y"].to_numpy()
+u2 = prof2["u_mean"].to_numpy()
+v2 = prof2["v_mean"].to_numpy()
+
+err_u2 = np.abs(u2 - np.interp(-y2, y2, u2)).max()
+err_v2 = np.abs(v2 + np.interp(-y2, y2, v2)).max()
+
+# Stazione 3
+y3 = prof3["y"].to_numpy()
+u3 = prof3["u_mean"].to_numpy()
+v3 = prof3["v_mean"].to_numpy()
+
+err_u3 = np.abs(u3 - np.interp(-y3, y3, u3)).max()
+err_v3 = np.abs(v3 + np.interp(-y3, y3, v3)).max()
+
+print("\nControllo simmetria:")
+print(f"x = 1.06: errore u = {err_u1:.3e}, errore v = {err_v1:.3e}")
+print(f"x = 1.54: errore u = {err_u2:.3e}, errore v = {err_v2:.3e}")
+print(f"x = 2.02: errore u = {err_u3:.3e}, errore v = {err_v3:.3e}")
+
+
+#================PLOT U================
+
+plt.figure(figsize=(7, 6))
+
+plt.plot(u1, y1, label="x/D = 1.06")
+plt.plot(u2, y2, label="x/D = 1.54")
+plt.plot(u3, y3, label="x/D = 2.02")
+
+plt.axvline(0, color="black", linewidth=0.8)
+
+plt.xlabel("u/U")
+plt.ylabel("y/D")
+plt.title("Mean streamwise velocity profiles")
+
+plt.grid(True)
+plt.legend()
+plt.tight_layout()
+
+
+#================PLOT V================
+
+plt.figure(figsize=(7, 6))
+
+plt.plot(v1, y1, label="x/D = 1.06")
+plt.plot(v2, y2, label="x/D = 1.54")
+plt.plot(v3, y3, label="x/D = 2.02")
+
+plt.axvline(0, color="black", linewidth=0.8)
+
+plt.xlabel("v/U")
+plt.ylabel("y/D")
+plt.title("Mean transverse velocity profiles")
+
+plt.grid(True)
+plt.legend()
+plt.tight_layout()
 
 plt.show()
